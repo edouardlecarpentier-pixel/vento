@@ -81,6 +81,23 @@ const Rider = (() => {
     if (/Android/i.test(navigator.userAgent)) location.href = l.intent; else window.open(l.web, '_blank', 'noopener');
     return l;
   }
+  /* ---- envoi vers VéloCompteur (compteur vélo sur téléphone) : parcours complet compressé (deflate) ---- */
+  const VC_WEB = 'https://edouardlecarpentier-pixel.github.io/veloindoor/velocompteur/', VC_PKG = 'io.github.edouardlecarpentier.velocompteur';
+  async function zb64(obj) {
+    const bytes = new TextEncoder().encode(JSON.stringify(obj));
+    let u = bytes, z = false;
+    if (typeof CompressionStream === 'function') {
+      try { u = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer()); z = true; } catch { u = bytes; }
+    }
+    let s = ''; for (let i = 0; i < u.length; i += 0x4000) s += String.fromCharCode(...u.subarray(i, i + 0x4000));
+    return { key: z ? 'z' : 'd', val: btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') };
+  }
+  async function sendToVeloCompteur(payload) {    // Android : ouvre l'appli VéloCompteur (sinon la version web) ; PC : version web
+    const { key, val } = await zb64(payload), web = `${VC_WEB}#${key}=${val}`;
+    const intent = `intent://localhost/import?${key}=${val}#Intent;scheme=velocompteur;package=${VC_PKG};S.browser_fallback_url=${encodeURIComponent(web)};end`;
+    if (/Android/i.test(navigator.userAgent)) location.href = intent; else window.open(web, '_blank', 'noopener');
+    return { size: val.length };
+  }
   /** Étapes (% du FTP) -> lignes « minutes watts # étape » : les rampes deviennent des paliers de ≈ 2 min. */
   function planLines(steps, ftp) {
     const out = [];
@@ -104,5 +121,5 @@ const Rider = (() => {
   };
   const clear = () => { try { localStorage.removeItem(KEY); } catch {} };
 
-  return { solveSpeed, cdaFrom, POWER_ZONES, HR_ZONES, powerZone, EFFORTS, durability, targetPower, detectClimbs, climbCat, load, save, clear, G, RHO, EFF, veloIndoorLinks, sendToVeloIndoor, planLines };
+  return { solveSpeed, cdaFrom, POWER_ZONES, HR_ZONES, powerZone, EFFORTS, durability, targetPower, detectClimbs, climbCat, load, save, clear, G, RHO, EFF, veloIndoorLinks, sendToVeloIndoor, sendToVeloCompteur, planLines };
 })();

@@ -616,9 +616,10 @@ input:focus,select:focus{border-color:var(--a,var(--acc))}
 
 <div id="sendModal" class="modal" hidden>
   <div class="sheet" role="dialog" aria-labelledby="sendTitle">
-    <h3 id="sendTitle">🚴 Parcours prêt pour ton Garmin</h3>
+    <h3 id="sendTitle">🚴 Parcours prêt</h3>
     <p class="mut" id="sendInfo"></p>
-    <button class="btn primary" id="sendDl">⬇ 1. Télécharger le GPX</button>
+    <button class="btn primary" id="sendVC" title="Ouvre VéloCompteur sur le téléphone avec ce parcours, son altitude et tes points d'intérêt">🧭 Rouler avec VéloCompteur</button>
+    <button class="btn" id="sendDl">⬇ 1. Télécharger le GPX</button>
     <a class="btn" id="sendWeb" href="https://connect.garmin.com/modern/courses" target="_blank" rel="noopener">🌐 2. Ouvrir Garmin Connect (import du parcours)</a>
     <button class="btn" id="sendVI" title="Ouvre VeloIndoor avec ce parcours (pente envoyée au home trainer)">🚴 Envoyer le parcours à VeloIndoor</button>
     <a class="btn" id="sendRouvy" href="https://riders.rouvy.com/" target="_blank" rel="noopener">🏠 Home trainer : ouvrir le portail ROUVY</a>
@@ -1588,7 +1589,7 @@ function exportGPX() {
   if (!matchMedia('(pointer: coarse)').matches) downloadGpx(g);          // PC : téléchargement immédiat ; téléphone : on propose les options
   const rt = state.route;
   $('#sendInfo').textContent = `${g.name} · ${fmtKm(rt.total)} km · ${g.count} points · ${g.fname}`;
-  $('#sendRouvy').hidden = isFoot(); $('#sendRouvyNote').hidden = isFoot(); $('#sendVI').hidden = isFoot();
+  $('#sendRouvy').hidden = isFoot(); $('#sendRouvyNote').hidden = isFoot(); $('#sendVI').hidden = isFoot(); $('#sendVC').hidden = isFoot();
   $('#sendRouvyNote').textContent = rt.total > 200000 ? '⚠ Plus de 200 km : ROUVY refusera ce fichier (limite 200 km / 10 Mo).' : 'ROUVY : portail → Routes → « Import from file » avec ce GPX, lissage d\'altitude désactivé (fichier créé avec un planificateur).';
   $('#sendShare').hidden = !navigator.share;
   $('#sendApp').hidden = !/Android/i.test(navigator.userAgent);
@@ -1615,6 +1616,19 @@ $('#sendVI').onclick = async () => {              // parcours -> VeloIndoor (≤
   try { await navigator.clipboard.writeText(JSON.stringify(payload)); } catch {}      // copie de secours : « Importer depuis Vento » dans VeloIndoor
   Rider.sendToVeloIndoor(payload);
   toast('Envoi à VeloIndoor… (parcours aussi copié : « Importer depuis Vento »)', 6000);
+};
+$('#sendVC').onclick = async () => {              // parcours complet -> VéloCompteur (navigation guidée sur le téléphone)
+  const rt = state.route; if (!rt) return;
+  let pts = rt.raw.map((p, i) => [p[0], p[1], rt.rs.hasEle ? gpxElevAt(rt, rt.cum[i]) : null]);
+  let tol = 2; while (pts.length > 4000 && tol < 40) { pts = simplifyDP(pts, tol); tol *= 2; }
+  const route = pts.map(p => [+p[0].toFixed(6), +p[1].toFixed(6), p[2] == null ? null : Math.round(p[2] * 10) / 10]);
+  const pois = state.userPois.map(p => { const t = UPOI[p.type] || UPOI.other; return [+p.lat.toFixed(6), +p.lng.toFixed(6), p.name || t.l, t.e]; });
+  if ($('#poiGpx').checked) for (const p of state.poi) if (!state.poiExcl.has(p.key)) pois.push([+p.lat.toFixed(6), +p.lng.toFixed(6), p.name || p.cat.label, p.cat.emoji]);
+  const ana = state.ana, payload = { v: 1, app: 'vento', name: state.name.trim() || 'Parcours Vento', route, pois: pois.slice(0, 150),
+    spd: ana && ana.sec > 0 ? Math.round(rt.total / ana.sec * 36) / 10 : null };
+  try { await navigator.clipboard.writeText(JSON.stringify(payload)); } catch {}      // copie de secours : « Importer depuis Vento » dans VéloCompteur
+  await Rider.sendToVeloCompteur(payload);
+  toast('Ouverture de VéloCompteur… (parcours aussi copié : « Importer depuis Vento »)', 6000);
 };
 $('#sendShare').onclick = shareGpx;
 /* ---------- Vue 3D : relief (AWS Terrain Tiles), bâtiments en volume (OpenFreeMap), parcours coloré par le vent, survol ---------- */
