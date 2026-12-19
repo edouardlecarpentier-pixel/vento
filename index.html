@@ -194,6 +194,15 @@ details.more .search{margin-top:8px}
 .seg button.on{border-color:var(--c1);background:rgba(34,211,238,.14);color:var(--c1)}
 .safebar{display:flex;height:12px;border-radius:6px;overflow:hidden;margin:10px 0 8px;border:1px solid var(--line)}
 .safebar div{height:100%}
+.diffline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0 2px;font-size:12.5px;color:var(--mut)}
+.diffpill{padding:3px 10px;border-radius:999px;font-weight:700;font-size:12.5px;color:#0b0f14}
+.ropts{margin:8px 0 4px;border:1px solid var(--line);border-radius:10px;padding:6px 10px}
+.ropts summary{cursor:pointer;font-size:13px;color:var(--mut)}
+.ropts .check{margin:6px 0}
+.mud{margin-top:10px;padding:9px 10px;border-radius:10px;font-size:13px;border:1px solid var(--line);background:#0d1219}
+.mud.l2{border-color:rgba(249,115,22,.55);background:rgba(249,115,22,.08)}.mud.l3{border-color:rgba(239,68,68,.55);background:rgba(239,68,68,.08)}
+.poi.free::after{content:"€0";position:absolute;right:-9px;bottom:-7px;font:700 8px/1 system-ui;background:#22c55e;color:#04110a;border-radius:6px;padding:2px 3px}
+.poi{position:relative}
 .ctable{display:grid;grid-template-columns:auto 1fr 1fr;gap:5px;margin-top:12px;font-size:12px}
 .ctable .ch{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);padding:2px 4px}
 .ctable .cd{align-self:center;padding:0 4px;color:#c4ccd8;white-space:nowrap}
@@ -404,6 +413,14 @@ input:focus,select:focus{border-color:var(--a,var(--acc))}
         <option value="line">Ligne droite (sans routage)</option>
       </select>
     </label>
+    <details class="ropts" id="ropts"><summary>⚙️ Options d'itinéraire <span id="roptsTag"></span></summary>
+      <label class="check"><input type="checkbox" data-ro="noSteps"> Éviter les escaliers</label>
+      <label class="check"><input type="checkbox" data-ro="noFerry"> Éviter les bacs / ferries</label>
+      <label class="check"><input type="checkbox" data-ro="river"> Préférer les bords de rivière et de lac</label>
+      <label class="check"><input type="checkbox" data-ro="forest"> Préférer les forêts et parcs</label>
+      <label class="check"><input type="checkbox" data-ro="noTown"> Contourner les villes</label>
+      <label class="check"><input type="checkbox" data-ro="wetAuto" checked> Gravel : éviter les chemins glissants quand il a plu</label>
+    </details>
     <p class="hint">🖱️ Clique sur la carte pour ajouter des points. <b>Survole le tracé et tire le point blanc</b> pour le décaler ailleurs (l'itinéraire se recalcule). Glisse un marqueur numéroté pour le déplacer, clique-le pour le supprimer.</p>
   </section>
 
@@ -437,9 +454,11 @@ input:focus,select:focus{border-color:var(--a,var(--acc))}
       <div class="tile"><small>Dénivelé −</small><b id="tDown">—</b></div>
       <div class="tile"><small>Alt. max</small><b id="tMax">—</b></div>
     </div>
-    <div class="seg" id="colorBy"><span>Couleur du tracé</span><button data-v="wind">💨 Vent</button><button data-v="safety">🛡️ Sécurité</button></div>
+    <div class="seg" id="colorBy"><span>Couleur du tracé</span><button data-v="wind">💨 Vent</button><button data-v="safety">🛡️ Sécurité</button><button data-v="surface">🛤️ Revêtement</button></div>
     <button class="btn" id="btn3d" style="width:100%;margin-top:10px" title="Relief, bâtiments en volume, survol du parcours">🏔️ Voir le parcours en 3D</button>
+    <div id="diff" class="diffline"></div>
     <div id="safety"></div>
+    <div id="surface"></div>
     <div id="climbs"></div>
   </section>
 
@@ -508,6 +527,7 @@ input:focus,select:focus{border-color:var(--a,var(--acc))}
       </select>
     </label>
     <div class="chips" id="chips"></div>
+    <label class="check" id="plugFreeRow" hidden><input type="checkbox" id="plugFree"> 🔌 Seulement les prises gratuites (renseignées « gratuit » dans OpenStreetMap)</label>
     <div id="poiStatus" class="poi-status"></div>
     <div id="poilist"></div>
   </section>
@@ -832,9 +852,25 @@ const hoverDot = L.circleMarker([0, 0], { radius: 7, color: '#fff', weight: 2, f
 /* =====================================================================
    Routage
    ===================================================================== */
+/* options d'itinéraire -> variables des profils BRouter (« profile:nom=valeur », valeurs numériques 0/1) */
+const RO_DEF = { noSteps: false, noFerry: false, river: false, forest: false, noTown: false, wetAuto: true };
+const ropts = () => ({ ...RO_DEF, ...(state.set.ropts || {}) });
+function routeParams(profile) {
+  const o = ropts(), p = {};
+  if (profile === 'vae') p.consider_elevation = 0;                     // VAE : le moteur aplatit les côtes
+  if (profile === 'gravel') {
+    if (o.river) p.prefer_rivers = 1; if (o.forest) p.prefer_forests = 1; if (o.noTown) p.avoid_towns = 1;
+    if (o.wetAuto && (state.mudLvl ?? 0) >= 2) p.assume_wet_conditions = 1;
+  } else if (/^(fastbike|trekking|vae)/.test(profile)) {
+    if (o.noSteps) p.allow_steps = 0; if (o.noFerry) p.allow_ferries = 0;
+    if (o.river) p.consider_river = 1; if (o.forest) p.consider_forest = 1; if (o.noTown) p.consider_town = 1;
+  }
+  return p;
+}
 async function routeBRouter(pts, profile) {
   const lonlats = pts.map(w => `${w.lng.toFixed(6)},${w.lat.toFixed(6)}`).join('|');
-  const j = await fetchJSON(`https://brouter.de/brouter?lonlats=${lonlats}&profile=${profile}&alternativeidx=0&format=geojson`, {}, 45000);
+  const extra = Object.entries(routeParams(profile)).map(([k, v]) => `&profile:${k}=${v}`).join('');
+  const j = await fetchJSON(`https://brouter.de/brouter?lonlats=${lonlats}&profile=${profile === 'vae' ? 'trekking' : profile}${extra}&alternativeidx=0&format=geojson`, {}, 45000);
   const c = j.features?.[0]?.geometry?.coordinates;
   if (!c || c.length < 2) throw new Error('itinéraire vide');
   const ele = c.every(p => Number.isFinite(p[2])) ? c.map(p => p[2]) : null;                    // BRouter fournit l'altitude (SRTM) de chaque point : aucun appel supplémentaire
@@ -1083,6 +1119,7 @@ async function recompute() {
   setBusy(msg, err);
   reanalyze();
   schedulePOI(500);
+  loadMud(rt);
 }
 function slotScore(a) {                                    // temps de parcours + pénalités confort (pluie, froid / chaleur, rafales) : plus bas = meilleur
   const t = a.avgTemp, comfort = t < 8 ? (8 - t) * .012 : t > 26 ? (t - 26) * .015 : 0;
@@ -1115,7 +1152,7 @@ function elevationStats(rt) {
 /* =====================================================================
    Rendu
    ===================================================================== */
-function renderAll() { renderRoute(); renderStats(); renderWind(); renderHours(); renderClimbs(); renderSafety(); renderCommute(); syncDA(); rebuildPOI(); drawProfile(); syncRider(); if (typeof WindFx !== 'undefined') WindFx.hourChanged();
+function renderAll() { renderRoute(); renderStats(); renderWind(); renderHours(); renderClimbs(); renderSafety(); renderSurface(); renderDifficulty(); renderCommute(); syncDA(); rebuildPOI(); drawProfile(); syncRider(); if (typeof WindFx !== 'undefined') WindFx.hourChanged();
   $('#btnSnap').hidden = !(state.set.routing === 'line' && state.wps.length >= 2); }
 
 function syncRider() {                                     // reflète le profil Strava (training.html) dans le panneau « Cycliste »
@@ -1179,6 +1216,7 @@ function renderRoute() {
   for (let j = 0; j < raw.length - 1; j++) {
     let col = '#22d3ee';
     if (state.colorBy === 'safety' && rt.safety) col = SAFE[safetyAt(rt, (rt.cum[j] + rt.cum[j + 1]) / 2)].col;
+    else if (state.colorBy === 'surface' && rt.surface) col = SURF[safetyAt(rt, (rt.cum[j] + rt.cum[j + 1]) / 2, rt.surface)].col;
     else if (ana?.hasWind) {
       const dm = (rt.cum[j] + rt.cum[j + 1]) / 2, i = clamp(Math.floor(dm / rt.rs.step), 0, rt.rs.n - 2);
       const sg = ana.byI[i];
@@ -1277,6 +1315,20 @@ function renderStats() {
   $('#fabSum').innerHTML = `${fmtKm(rt.total)} km${up != null ? ` <i>·</i> D+ ${up} m` : ''}${ana ? ` <i>·</i> ${fmtDur(ana.sec)}` : ''}`;
 }
 
+function renderDifficulty() {         // facile / intermédiaire / difficile, selon TA durée estimée (puissance ou allure), le dénivelé, les côtes et le terrain
+  const el = $('#diff'), rt = state.route, ana = state.ana; if (!el) return;
+  if (!rt || !ana || !rt.rs.hasEle) { el.innerHTML = ''; return; }
+  const up = Math.round(elevationStats(rt).up);
+  const h = ana.sec / 3600, cl = state.climbs || [], maxG = cl.reduce((m, c) => Math.max(m, c.grade), 0), s = rt.surface;
+  const rough = s ? (s.pct[3] + s.pct[4]) / s.sum : 0, why = [];
+  let pts = h + up / 600;
+  if (maxG >= .1) { pts += 1; why.push(`côte à ${(maxG * 100).toFixed(0)} %`); } else if (maxG >= .07) { pts += .4; why.push(`côte à ${(maxG * 100).toFixed(0)} %`); }
+  if (!isFoot() && rough > .15) { pts += rough * 3; why.push(`${Math.round(rough * 100)} % de chemins`); }
+  if (!isFoot() && (state.mudLvl ?? 0) >= 2 && rough > .1) { pts += .7; why.push('terrain ' + MUD[state.mudLvl].n.toLowerCase()); }
+  why.unshift(`${fmtDur(ana.sec)}`, `D+ ${up} m`);
+  const lv = pts < 2.5 ? ['Facile', '#4ade80'] : pts < 5 ? ['Intermédiaire', '#facc15'] : ['Difficile', '#f87171'];
+  el.innerHTML = `<span class="diffpill" style="background:${lv[1]}">${lv[0]}</span><span>${why.join(' · ')}${isFoot() ? '' : ' · selon ton profil'}</span>`;
+}
 function windRose(wd) {
   return `<svg class="rose" viewBox="0 0 64 64"><circle cx="32" cy="32" r="30" fill="none" stroke="#2a3441" stroke-width="2"/>
   <text x="32" y="11" text-anchor="middle" font-size="8" fill="#8b97a8" font-family="monospace">N</text>
@@ -1482,7 +1534,8 @@ async function fetchCat(c, info) {
 }
 function rebuildPOI() {
   const info = poiArea(), cats = enabledCats();
-  state.poi = info ? cats.flatMap(c => poiCache.get(poiKeyOf(info, c.id)) || []).sort((a, b) => (a.alongM ?? 0) - (b.alongM ?? 0)) : [];
+  state.poi = info ? cats.flatMap(c => poiCache.get(poiKeyOf(info, c.id)) || []).filter(p => !(p.cat.id === 'plug' && state.set.plugFree && p.tags.fee !== 'no')).sort((a, b) => (a.alongM ?? 0) - (b.alongM ?? 0)) : [];
+  $('#plugFreeRow').hidden = !cats.some(c => c.id === 'plug');
   renderPOI(!info && cats.length ? 'Zoome (≥ 12) ou trace un itinéraire pour charger les POI.' : '');
 }
 async function loadPOI() {
@@ -1520,7 +1573,7 @@ function poiPopup(p) {
     if (sk.length) extra.push('🔌 ' + esc(sk.join(', ')));
     else if (t.power_supply === 'yes') extra.push('🔌 alimentation électrique signalée (à demander sur place)');
     if (t.bicycle === 'yes') extra.push('🚲 recharge vélo');
-    if (t.fee) extra.push(t.fee === 'no' ? '💶 gratuit' : '💶 payant');
+    extra.push(t.fee === 'no' ? '💶 <b>gratuit</b>' : t.fee ? '💶 payant' : '💶 gratuité non renseignée');
     if (t.access && t.access !== 'yes') extra.push('🔒 accès : ' + esc(t.access));
     if (t.operator) extra.push('🏢 ' + esc(t.operator));
   }
@@ -1545,7 +1598,7 @@ function renderPOI(msg) {
   $('#poiStatus').innerHTML = errN ? `⚠ Serveur de données occupé (${errN} catégorie${errN > 1 ? 's' : ''}) — nouvel essai automatique. <button class="btn sm" id="poiRetryBtn">Réessayer</button>`
     : busyN ? '<span class="spin"></span> Chargement des points d\'intérêt…' : '';
   for (const p of state.poi) {
-    const m = L.marker([p.lat, p.lng], { icon: L.divIcon({ className: '', html: `<div class="poi${state.poiExcl.has(p.key) ? ' ex' : ''}" style="--c:${p.cat.color}">${p.cat.emoji}</div>`, iconSize: [26, 26], iconAnchor: [13, 13] }) });
+    const m = L.marker([p.lat, p.lng], { icon: L.divIcon({ className: '', html: `<div class="poi${state.poiExcl.has(p.key) ? ' ex' : ''}${p.cat.id === 'plug' && p.tags.fee === 'no' ? ' free' : ''}" style="--c:${p.cat.color}">${p.cat.emoji}</div>`, iconSize: [26, 26], iconAnchor: [13, 13] }) });
     m.bindPopup(() => poiPopup(p)); p.marker = m; G.poi.addLayer(m);
   }
   const list = $('#poilist');
@@ -1832,18 +1885,41 @@ function classifyTags(t) {                       // tags OSM -> classe de sécur
   if (hw === 'secondary' || hw === 'secondary_link') return ms && ms <= 50 ? 3 : 4;
   return 4;
 }
+const SURF = [
+  { n: 'Enrobé / asphalte', col: '#94a3b8' },
+  { n: 'Pavés / dalles', col: '#a78bfa' },
+  { n: 'Gravier compacté', col: '#facc15' },
+  { n: 'Chemin de terre / gravier', col: '#f97316' },
+  { n: 'Sentier, herbe, sable', col: '#b45309' }
+];
+function classifySurface(t) {                    // tags OSM -> [classe de revêtement, estimé ?]
+  const s = (t.surface || '').split(/[;:]/)[0], hw = t.highway || '';
+  if (/^(asphalt|paved|concrete|chipseal|metal|tartan)$/.test(s)) return [0, false];
+  if (/^(sett|paving_stones|cobblestone|unhewn_cobblestone|bricks)$/.test(s)) return [1, false];
+  if (/^(compacted|fine_gravel)$/.test(s)) return [2, false];
+  if (/^(gravel|unpaved|dirt|earth|ground|pebblestone|rock|woodchips)$/.test(s)) return [3, false];
+  if (/^(grass|sand|mud|clay|grass_paver|snow|ice)$/.test(s)) return [4, false];
+  const tt = t.tracktype;
+  if (tt === 'grade1') return [0, true]; if (tt === 'grade2') return [2, true]; if (tt === 'grade3') return [3, true]; if (tt === 'grade4' || tt === 'grade5') return [4, true];
+  if (hw === 'track' || hw === 'bridleway') return [3, true];
+  if (hw === 'path' || hw === 'footway') return [t.bicycle === 'designated' ? 2 : 3, true];
+  if (hw === 'steps') return [4, true];
+  return [0, true];                              // rues, routes, pistes cyclables sans précision : très majoritairement enrobées
+}
 function buildSafety(rt, msgs) {                 // msgs = « messages » BRouter : une ligne par tronçon (distance + tags)
   if (!msgs || msgs.length < 2) return null;
-  let sum = 0; const ends = [], cls = [], pct = [0, 0, 0, 0, 0];
+  let sum = 0, guess = 0; const ends = [], cls = [], pct = [0, 0, 0, 0, 0], scls = [], spct = [0, 0, 0, 0, 0];
   for (const r of msgs.slice(1)) {
     const d = +r[3] || 0, tags = {};
     String(r[9] || '').split(' ').forEach(kv => { const i = kv.indexOf('='); if (i > 0) tags[kv.slice(0, i)] = kv.slice(i + 1); });
     const c = classifyTags(tags); sum += d; ends.push(sum); cls.push(c); pct[c] += d;
+    const [sc, g] = classifySurface(tags); scls.push(sc); spct[sc] += d; if (g) guess += d;
   }
+  if (sum > 0) rt.surface = { ends, cls: scls, sum, pct: spct, guess };
   return sum > 0 ? { ends, cls, sum, pct } : null;
 }
-function safetyAt(rt, d) {
-  const s = rt.safety, x = d * s.sum / rt.total; let lo = 0, hi = s.ends.length - 1;
+function safetyAt(rt, d, s = rt.safety) {
+  const x = d * s.sum / rt.total; let lo = 0, hi = s.ends.length - 1;
   while (lo < hi) { const mid = (lo + hi) >> 1; if (s.ends[mid] >= x) hi = mid; else lo = mid + 1; }
   return s.cls[lo];
 }
@@ -1857,7 +1933,67 @@ function renderSafety() {
     <div class="legend">${s.pct.map((m, i) => `<div><i style="background:${SAFE[i].col}"></i>${SAFE[i].n}<span>${fmtKm(m)} km · ${Math.round(m / tot * 100)}%</span></div>`).join('')}</div>
     <div class="verdict ${safe >= 70 ? 'good' : safe < 35 ? 'bad' : ''}">🛡️ <b>${Math.round(safe)} %</b> du trajet sur piste ou bande cyclable · <b>${Math.round(s.pct[4] / tot * 100)} %</b> sur route à fort trafic.</div>`;
 }
-document.querySelectorAll('#colorBy button').forEach(b => b.onclick = () => { state.colorBy = b.dataset.v; store.set('vento.colorBy', state.colorBy); renderRoute(); renderSafety(); });
+document.querySelectorAll('#colorBy button').forEach(b => b.onclick = () => { state.colorBy = b.dataset.v; store.set('vento.colorBy', state.colorBy); renderRoute(); renderSafety(); renderSurface(); });
+
+/* ---------- revêtement + état du terrain (pluie des 3 derniers jours, Open-Meteo) ---------- */
+const MUD = [
+  { n: 'Sec', e: '🟢', t: 'chemins secs' },
+  { n: 'Humide', e: '🟡', t: 'chemins humides par endroits, flaques possibles' },
+  { n: 'Gras', e: '🟠', t: 'terre grasse probable sur les chemins : ça glisse, prévois des pneus adaptés' },
+  { n: 'Très boueux', e: '🔴', t: 'boue probable sur terre et herbe : à éviter en vélo de route / gravel fin' }
+];
+let mudData = null, mudTok = 0;
+async function loadMud(rt) {
+  const my = ++mudTok, locs = [.1, .5, .9].map(f => pointAt(rt, f * rt.total));
+  const key = locs.map(p => p.map(v => v.toFixed(2)).join(',')).join('|');
+  if (mudData?.key === key && Date.now() - mudData.at < 30 * 60e3) { renderSurface(); return; }
+  try {
+    const j = await fetchJSON('https://api.open-meteo.com/v1/forecast?latitude=' + locs.map(p => p[0].toFixed(3)).join(',') + '&longitude=' + locs.map(p => p[1].toFixed(3)).join(',') +
+      '&hourly=precipitation&timezone=GMT&past_days=4&forecast_days=7', {}, 20000);
+    if (my !== mudTok) return;
+    const arr = Array.isArray(j) ? j : [j];
+    mudData = { key, at: Date.now(), locs: arr.map(o => ({ t0: Date.parse(o.hourly.time[0] + ':00Z'), pr: o.hourly.precipitation.map(v => v ?? 0) })) };
+  } catch (e) { console.warn('pluie Open-Meteo', e); if (my === mudTok) mudData = null; }
+  const before = state.mudLvl; mudCompute(); renderSurface();
+  if (state.set.routing === 'gravel' && ropts().wetAuto && ((before ?? 0) >= 2) !== ((state.mudLvl ?? 0) >= 2)) scheduleRecompute(50);   // le profil gravel tient compte des chemins mouillés
+}
+function mudCompute() {                          // pluie pondérée : dernières 24 h ×1, 24–48 h ×0,6, 48–72 h ×0,35 (le sol sèche)
+  state.mud = null; state.mudLvl = null; if (!mudData) return;
+  let best = null;
+  for (const L of mudData.locs) {
+    const i0 = Math.round((state.startMs - L.t0) / 3600e3); let w = 0, r24 = 0, r72 = 0;
+    if (i0 < 24 || i0 > L.pr.length) continue;
+    for (let h = 1; h <= 72; h++) { const v = L.pr[i0 - h] || 0; r72 += v; if (h <= 24) r24 += v; w += v * (h <= 24 ? 1 : h <= 48 ? .6 : .35); }
+    if (!best || w > best.w) best = { w, r24, r72 };
+  }
+  if (!best) return;
+  state.mud = best; state.mudLvl = best.w < 2 ? 0 : best.w < 8 ? 1 : best.w < 20 ? 2 : 3;
+}
+function renderSurface() {
+  const rt = state.route, el = $('#surface'); if (!el) return;
+  if (!rt) { el.innerHTML = ''; return; }
+  mudCompute();
+  let html = '';
+  const s = rt.surface;
+  if (s) {
+    const tot = s.sum, un = s.pct[2] + s.pct[3] + s.pct[4];
+    html += `<div class="climbhead" style="margin-top:12px">🛤️ Revêtement</div><div class="safebar">${s.pct.map((m, i) => `<div style="width:${m / tot * 100}%;background:${SURF[i].col}"></div>`).join('')}</div>
+      <div class="legend">${s.pct.map((m, i) => m > 0 ? `<div><i style="background:${SURF[i].col}"></i>${SURF[i].n}<span>${fmtKm(m)} km · ${Math.round(m / tot * 100)}%</span></div>` : '').join('')}</div>
+      <p class="hint" style="margin:6px 0 0">${un < 50 ? 'Tout sur revêtement dur.' : `${fmtKm(un * rt.total / tot)} km non revêtus.`}${s.guess / tot > .25 ? ` ${Math.round(s.guess / tot * 100)} % du tracé n'a pas de revêtement renseigné dans OpenStreetMap : estimé d'après le type de voie.` : ''}</p>`;
+  } else if (!isFoot()) html += '<p class="hint">Revêtement disponible avec un routage BRouter (tous les profils sauf « serveur OSM de secours » et « ligne droite »).</p>';
+  const m = state.mud;
+  if (m) {
+    const un = s ? (s.pct[2] + s.pct[3] + s.pct[4]) * rt.total / s.sum : null, soft = s ? (s.pct[3] + s.pct[4]) * rt.total / s.sum : null;
+    let lvl = state.mudLvl; if (s && soft < 50 && lvl > 0) lvl = Math.min(lvl, 1);   // presque tout en dur ou gravier compacté : peu de boue
+    const L = MUD[lvl], fut = state.startMs > Date.now() + 3600e3;
+    html += `<div class="mud l${lvl}">${L.e} <b>Terrain : ${L.n}</b> — ${m.r72 < .5 ? 'pas de pluie' : `${m.r72.toFixed(m.r72 < 10 ? 1 : 0)} mm de pluie`} sur les 3 jours ${fut ? 'avant ton départ (prévision incluse)' : 'précédents'}${m.r24 >= .5 ? `, dont ${m.r24.toFixed(1)} mm sur les dernières 24 h` : ''}.`
+      + (un == null ? ` ${L.t}.` : un < 50 ? ' Parcours sur revêtement dur : aucune gêne.' : ` Sur les ${fmtKm(un)} km non revêtus : ${L.t}.`)
+      + (lvl >= 2 && state.set.routing !== 'gravel' && un > 2000 ? ' Astuce : un profil « Route » évite la plupart des chemins.' : '')
+      + (state.set.routing === 'gravel' && ropts().wetAuto && lvl >= 2 ? ' Le profil Gravel évite déjà les passages glissants.' : '')
+      + '<br><small class="mut">Estimation à partir de la pluie mesurée et prévue (Open-Meteo), pas d\'une observation du terrain : sols argileux et sous-bois sèchent plus lentement.</small></div>';
+  }
+  el.innerHTML = html;
+}
 
 /* --- couche « pistes cyclables » : tuiles OpenStreetMap chargées à la demande (Overpass) et mises en cache --- */
 map.createPane('cycPane').style.zIndex = 380;
@@ -2318,6 +2454,13 @@ $('#useProfile').onchange = e => { state.set.useProfile = e.target.checked; stor
 $('#effort').onchange = e => { state.set.effort = e.target.value; store.set('vento.settings', state.set); reanalyze(); };
 addEventListener('storage', e => { if (e.key === 'vento.rider') reanalyze(); });
 $('#radius').onchange = e => { state.set.radius = +e.target.value; store.set('vento.settings', state.set); loadPOI(); };
+$('#plugFree').onchange = e => { state.set.plugFree = e.target.checked; store.set('vento.settings', state.set); rebuildPOI(); drawProfile(); };
+document.querySelectorAll('#ropts [data-ro]').forEach(cb => {
+  cb.checked = !!ropts()[cb.dataset.ro];
+  cb.onchange = () => { state.set.ropts = { ...ropts(), [cb.dataset.ro]: cb.checked }; store.set('vento.settings', state.set); roptsTag(); scheduleRecompute(50); };
+});
+function roptsTag() { const o = ropts(), n = ['noSteps', 'noFerry', 'river', 'forest', 'noTown'].filter(k => o[k]).length; $('#roptsTag').textContent = n ? `(${n} active${n > 1 ? 's' : ''})` : ''; }
+roptsTag();
 $('#poiGpx').onchange = e => { state.set.poiGpx = e.target.checked; store.set('vento.settings', state.set); };
 
 // catégories POI
@@ -2361,7 +2504,7 @@ $('#btnGeo').onclick = () => {
    ===================================================================== */
 $('#routing').value = state.set.routing; $('#power').value = state.set.power; $('#mass').value = state.set.mass;
 $('#effort').innerHTML = Object.entries(Rider.EFFORTS).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('');
-$('#bike').value = state.set.bike; $('#radius').value = String(state.set.radius); $('#poiGpx').checked = !!state.set.poiGpx;
+$('#bike').value = state.set.bike; $('#radius').value = String(state.set.radius); $('#poiGpx').checked = !!state.set.poiGpx; $('#plugFree').checked = !!state.set.plugFree;
 renderSaved();
 const cards = [...document.querySelectorAll('#panel .card')];
 cards.forEach((c, i) => { c.classList.add(['c1', 'c5', 'c2', 'c6', 'c4', 'c7', 'c7', 'c3', 'c3', 'c1', 'c6'][i] || 'c1'); c.dataset.tab = ['trajet', 'taf', 'parcours', 'vent', 'vent', 'moi', 'moi', 'poi', 'poi', 'moi', 'moi'][i] || 'moi'; });
@@ -2412,7 +2555,7 @@ mq.addEventListener('change', placeProfile); placeProfile();
 panel.dataset.sheet = store.get('vento.sheet', 'half'); setTab(store.get('vento.tab', 'trajet'), false);
 /* ---------- activité : vélo / course à pied / marche ---------- */
 const ROUTINGS = {
-  bike: [['fastbike-verylowtraffic', '🛡️ Le plus sûr : pistes cyclables & routes très calmes'], ['fastbike-lowtraffic', 'Route peu fréquentée'], ['trekking', 'Vélo polyvalent (trekking)'], ['fastbike', 'Route rapide'],
+  bike: [['fastbike-verylowtraffic', '🛡️ Le plus sûr : pistes cyclables & routes très calmes'], ['fastbike-lowtraffic', 'Route peu fréquentée'], ['trekking', 'Vélo polyvalent (trekking, voyage)'], ['vae', '⚡ VAE : peu de détours pour éviter les côtes'], ['fastbike', 'Route rapide (vélo de route, enrobé)'],
     ['safety', 'Route sécurisée (peu de trafic)'], ['gravel', 'Gravel'], ['mtb', 'VTT'], ['osrm', 'Vélo (serveur OSM de secours)'], ['line', 'Ligne droite (sans routage)']],
   foot: [['hiking-beta', '🌳 Chemins & sentiers (piéton)'], ['hiking-mountain', 'Randonnée / montagne'], ['osrmfoot', 'Rues et chemins (rapide)'], ['line', 'Ligne droite (sans routage)']]
 };
@@ -2429,6 +2572,7 @@ function applySportUI() {
   $('#mSafe').hidden = foot; document.querySelector('.safectl')?.toggleAttribute('hidden', foot);
   document.querySelector('#colorBy [data-v=safety]').hidden = foot;
   if (foot && state.colorBy === 'safety') { state.colorBy = 'wind'; store.set('vento.colorBy', 'wind'); }
+  $('#ropts').hidden = foot;
 }
 function setSport(s, { reroute = true } = {}) {
   if (s === state.set.sport) return;
