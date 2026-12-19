@@ -740,6 +740,7 @@ const CATS = [
   { id: 'shelter', emoji: '⛺', label: 'Abris & campings',     color: '#4ade80', sym: 'Campground',            sel: ['[amenity=shelter]', '[tourism=camp_site]', '[tourism=alpine_hut]'] },
   { id: 'lodging', emoji: '🛏️', label: 'Hébergements',          color: '#c084fc', sym: 'Lodging',               sel: ['[tourism=hotel]', '[tourism=hostel]', '[tourism=guest_house]'] },
   { id: 'station', emoji: '🚆', label: 'Gares',                 color: '#818cf8', sym: 'Ground Transportation', sel: ['[railway=station]', '[railway=halt]'] },
+  { id: 'plug',    emoji: '🔌', label: 'Prises électriques (VAE)', color: '#facc15', sym: 'Waypoint',            sel: ['[amenity=charging_station][bicycle=yes]', '[amenity=charging_station]["socket:typee"]', '[amenity=charging_station]["socket:schuko"]', '[power_supply=yes]'] },
   { id: 'pharm',   emoji: '💊', label: 'Pharmacies',            color: '#f43f5e', sym: 'Medical Facility',      sel: ['[amenity=pharmacy]'] },
   { id: 'view',    emoji: '⛰️', label: 'Cols & points de vue',  color: '#e879f9', sym: 'Scenic Area',           sel: ['[tourism=viewpoint]', '[mountain_pass=yes]', '[natural=saddle][name]'] }
 ];
@@ -1412,7 +1413,7 @@ cv.addEventListener('touchmove', onProfileMove, { passive: true }); cv.addEventL
    ===================================================================== */
 function matchFilter(tags, f) {
   const re = /\[([^\]=]+)(?:=([^\]]+))?\]/g; let m;
-  while ((m = re.exec(f))) if (m[2] === undefined ? !(m[1] in tags) : tags[m[1]] !== m[2]) return false;
+  while ((m = re.exec(f))) { const k = m[1].replace(/"/g, ''); if (m[2] === undefined ? !(k in tags) : tags[k] !== m[2]) return false; }
   return true;
 }
 const classify = (tags, cats) => cats.find(c => c.sel.some(f => matchFilter(tags, f)));
@@ -1514,6 +1515,15 @@ function poiPopup(p) {
   if (t.opening_hours) extra.push('🕒 ' + esc(t.opening_hours));
   if (t.phone || t['contact:phone']) extra.push('☎ ' + esc(t.phone || t['contact:phone']));
   if (t.drinking_water === 'no' || t.drinkable === 'no') extra.push('⚠ non potable');
+  if (p.cat.id === 'plug') {
+    const sk = [['socket:typee', 'prise FR (type E)'], ['socket:schuko', 'prise Schuko'], ['socket:type2', 'Type 2 (voiture)']].filter(([k]) => t[k] && t[k] !== 'no' && t[k] !== '0').map(([k, l]) => (/^\d+$/.test(t[k]) ? t[k] + ' × ' : '') + l);
+    if (sk.length) extra.push('🔌 ' + esc(sk.join(', ')));
+    else if (t.power_supply === 'yes') extra.push('🔌 alimentation électrique signalée (à demander sur place)');
+    if (t.bicycle === 'yes') extra.push('🚲 recharge vélo');
+    if (t.fee) extra.push(t.fee === 'no' ? '💶 gratuit' : '💶 payant');
+    if (t.access && t.access !== 'yes') extra.push('🔒 accès : ' + esc(t.access));
+    if (t.operator) extra.push('🏢 ' + esc(t.operator));
+  }
   el.innerHTML = `<h4>${p.cat.emoji} ${esc(p.name || p.cat.label)}</h4><div class="m">${esc(p.cat.label)}${p.alongM != null ? ` · km ${(p.alongM / 1000).toFixed(1)} · à ${Math.round(p.offM)} m du tracé` : ''}</div>${extra.length ? `<div class="m" style="margin-top:4px">${extra.join('<br>')}</div>` : ''}`;
   const b = document.createElement('button'); b.className = 'btn sm';
   const upd = () => b.textContent = state.poiExcl.has(p.key) ? '＋ Réinclure dans le GPX' : '✓ Dans le GPX (retirer)';
@@ -2179,7 +2189,7 @@ const WindFx = (() => {
    ===================================================================== */
 const UPOI = {
   water: { e: '💧', l: 'Eau', sym: 'Drinking Water' }, cafe: { e: '☕', l: 'Café / ravito', sym: 'Restaurant' }, food: { e: '🥖', l: 'Nourriture', sym: 'Restaurant' },
-  wc: { e: '🚻', l: 'Toilettes', sym: 'Restroom' }, photo: { e: '📷', l: 'Point de vue / photo', sym: 'Scenic Area' }, danger: { e: '⚠️', l: 'Danger / attention', sym: 'Danger Area' },
+  wc: { e: '🚻', l: 'Toilettes', sym: 'Restroom' }, plug: { e: '🔌', l: 'Prise électrique', sym: 'Waypoint' }, photo: { e: '📷', l: 'Point de vue / photo', sym: 'Scenic Area' }, danger: { e: '⚠️', l: 'Danger / attention', sym: 'Danger Area' },
   flag: { e: '🚩', l: 'Repère', sym: 'Flag, Red' }, other: { e: '📍', l: 'Autre', sym: 'Waypoint' }
 };
 let upoiEdit = null;                              // { id } en modification, ou { pt } en création
