@@ -29,7 +29,7 @@ Application web (PWA) pour préparer ses sorties à vélo : **vent**, **pistes c
 - **Vent** par tronçon à l'heure de passage, meilleur créneau de départ, comparaison du sens de parcours.
 - **Vélo-taf** : enregistre maison et travail, compare chaque jour le vent et la durée aller / retour.
 - **Temps estimé** à partir de ta puissance (profil Strava), côtes détectées, météo.
-- **Points d'intérêt** : eau, boulangeries, cafés, vélo, **prises électriques pour recharger un VAE** (bornes vélo, prises FR/Schuko, lieux avec alimentation signalée ; filtre « seulement les gratuites », badge €0 sur la carte), gares… (Overpass).
+- **Points d'intérêt** : eau, boulangeries, cafés, vélo, **prises gratuites pour recharger un vélo électrique ou un téléphone** (bornes vélo, prises FR/Schuko, bornes de recharge de téléphone, uniquement si « gratuit » dans OpenStreetMap), gares… (Overpass).
 - **Export / import GPX**, sauvegarde locale des parcours ; sur Android, fenêtre d'envoi vers Garmin Connect.
 - **Interface téléphone** : carte plein écran, panneau coulissant à onglets (Trajet, Parcours, Vent, Vélo-taf, POI, Moi) et barre d'actions en bas (Retour, Rétablir, Boucle, Pistes, GPX).
 - **Synchronisation téléphone ↔ PC** (onglet « Moi ») : maison, travail, vélo-taf, parcours sauvegardés et profil, chiffrés (AES-256) dans le navigateur puis déposés dans un **Gist secret** de ton GitHub (jeton avec la seule permission `gist` + phrase secrète). Le Client ID / Secret de ton application Strava sont synchronisés (chiffrés) pour une connexion en un clic sur chaque appareil ; les jetons de connexion restent sur chaque appareil.
