@@ -527,7 +527,6 @@ input:focus,select:focus{border-color:var(--a,var(--acc))}
       </select>
     </label>
     <div class="chips" id="chips"></div>
-    <label class="check" id="plugFreeRow" hidden><input type="checkbox" id="plugFree"> 🔌 Seulement les prises gratuites (renseignées « gratuit » dans OpenStreetMap)</label>
     <div id="poiStatus" class="poi-status"></div>
     <div id="poilist"></div>
   </section>
@@ -760,7 +759,8 @@ const CATS = [
   { id: 'shelter', emoji: '⛺', label: 'Abris & campings',     color: '#4ade80', sym: 'Campground',            sel: ['[amenity=shelter]', '[tourism=camp_site]', '[tourism=alpine_hut]'] },
   { id: 'lodging', emoji: '🛏️', label: 'Hébergements',          color: '#c084fc', sym: 'Lodging',               sel: ['[tourism=hotel]', '[tourism=hostel]', '[tourism=guest_house]'] },
   { id: 'station', emoji: '🚆', label: 'Gares',                 color: '#818cf8', sym: 'Ground Transportation', sel: ['[railway=station]', '[railway=halt]'] },
-  { id: 'plug',    emoji: '🔌', label: 'Prises électriques (VAE)', color: '#facc15', sym: 'Waypoint',            sel: ['[amenity=charging_station][bicycle=yes]', '[amenity=charging_station]["socket:typee"]', '[amenity=charging_station]["socket:schuko"]', '[power_supply=yes]'] },
+  { id: 'plug',    emoji: '🔌', label: 'Prises gratuites (vélo, téléphone)', color: '#facc15', sym: 'Waypoint',   // uniquement « fee=no » : vélo électrique (borne vélo, prise FR/Schuko) ou téléphone
+    sel: ['[amenity=charging_station][bicycle=yes][fee=no]', '[amenity=charging_station]["socket:typee"][fee=no]', '[amenity=charging_station]["socket:schuko"][fee=no]', '[amenity=device_charging_station][fee=no]'] },
   { id: 'pharm',   emoji: '💊', label: 'Pharmacies',            color: '#f43f5e', sym: 'Medical Facility',      sel: ['[amenity=pharmacy]'] },
   { id: 'view',    emoji: '⛰️', label: 'Cols & points de vue',  color: '#e879f9', sym: 'Scenic Area',           sel: ['[tourism=viewpoint]', '[mountain_pass=yes]', '[natural=saddle][name]'] }
 ];
@@ -1534,8 +1534,7 @@ async function fetchCat(c, info) {
 }
 function rebuildPOI() {
   const info = poiArea(), cats = enabledCats();
-  state.poi = info ? cats.flatMap(c => poiCache.get(poiKeyOf(info, c.id)) || []).filter(p => !(p.cat.id === 'plug' && state.set.plugFree && p.tags.fee !== 'no')).sort((a, b) => (a.alongM ?? 0) - (b.alongM ?? 0)) : [];
-  $('#plugFreeRow').hidden = !cats.some(c => c.id === 'plug');
+  state.poi = info ? cats.flatMap(c => poiCache.get(poiKeyOf(info, c.id)) || []).filter(p => !(p.cat.id === 'plug' && /^(private|no)$/.test(p.tags.access || ''))).sort((a, b) => (a.alongM ?? 0) - (b.alongM ?? 0)) : [];
   renderPOI(!info && cats.length ? 'Zoome (≥ 12) ou trace un itinéraire pour charger les POI.' : '');
 }
 async function loadPOI() {
@@ -1571,9 +1570,10 @@ function poiPopup(p) {
   if (p.cat.id === 'plug') {
     const sk = [['socket:typee', 'prise FR (type E)'], ['socket:schuko', 'prise Schuko'], ['socket:type2', 'Type 2 (voiture)']].filter(([k]) => t[k] && t[k] !== 'no' && t[k] !== '0').map(([k, l]) => (/^\d+$/.test(t[k]) ? t[k] + ' × ' : '') + l);
     if (sk.length) extra.push('🔌 ' + esc(sk.join(', ')));
-    else if (t.power_supply === 'yes') extra.push('🔌 alimentation électrique signalée (à demander sur place)');
-    if (t.bicycle === 'yes') extra.push('🚲 recharge vélo');
-    extra.push(t.fee === 'no' ? '💶 <b>gratuit</b>' : t.fee ? '💶 payant' : '💶 gratuité non renseignée');
+    const usb = Object.keys(t).some(k => /^socket:usb/.test(k) && t[k] !== 'no' && t[k] !== '0');
+    if (t.bicycle === 'yes' || sk.length) extra.push('🚲 recharge vélo électrique' + (sk.length ? '' : ' (apporte ton chargeur)'));
+    if (t.amenity === 'device_charging_station' || usb) extra.push('📱 recharge téléphone' + (usb ? ' (USB)' : ''));
+    extra.push('💶 <b>gratuit</b>');
     if (t.access && t.access !== 'yes') extra.push('🔒 accès : ' + esc(t.access));
     if (t.operator) extra.push('🏢 ' + esc(t.operator));
   }
@@ -1598,7 +1598,7 @@ function renderPOI(msg) {
   $('#poiStatus').innerHTML = errN ? `⚠ Serveur de données occupé (${errN} catégorie${errN > 1 ? 's' : ''}) — nouvel essai automatique. <button class="btn sm" id="poiRetryBtn">Réessayer</button>`
     : busyN ? '<span class="spin"></span> Chargement des points d\'intérêt…' : '';
   for (const p of state.poi) {
-    const m = L.marker([p.lat, p.lng], { icon: L.divIcon({ className: '', html: `<div class="poi${state.poiExcl.has(p.key) ? ' ex' : ''}${p.cat.id === 'plug' && p.tags.fee === 'no' ? ' free' : ''}" style="--c:${p.cat.color}">${p.cat.emoji}</div>`, iconSize: [26, 26], iconAnchor: [13, 13] }) });
+    const m = L.marker([p.lat, p.lng], { icon: L.divIcon({ className: '', html: `<div class="poi${state.poiExcl.has(p.key) ? ' ex' : ''}${p.cat.id === 'plug' ? ' free' : ''}" style="--c:${p.cat.color}">${p.cat.emoji}</div>`, iconSize: [26, 26], iconAnchor: [13, 13] }) });
     m.bindPopup(() => poiPopup(p)); p.marker = m; G.poi.addLayer(m);
   }
   const list = $('#poilist');
@@ -2325,7 +2325,7 @@ const WindFx = (() => {
    ===================================================================== */
 const UPOI = {
   water: { e: '💧', l: 'Eau', sym: 'Drinking Water' }, cafe: { e: '☕', l: 'Café / ravito', sym: 'Restaurant' }, food: { e: '🥖', l: 'Nourriture', sym: 'Restaurant' },
-  wc: { e: '🚻', l: 'Toilettes', sym: 'Restroom' }, plug: { e: '🔌', l: 'Prise électrique', sym: 'Waypoint' }, photo: { e: '📷', l: 'Point de vue / photo', sym: 'Scenic Area' }, danger: { e: '⚠️', l: 'Danger / attention', sym: 'Danger Area' },
+  wc: { e: '🚻', l: 'Toilettes', sym: 'Restroom' }, plug: { e: '🔌', l: 'Prise gratuite (vélo / téléphone)', sym: 'Waypoint' }, photo: { e: '📷', l: 'Point de vue / photo', sym: 'Scenic Area' }, danger: { e: '⚠️', l: 'Danger / attention', sym: 'Danger Area' },
   flag: { e: '🚩', l: 'Repère', sym: 'Flag, Red' }, other: { e: '📍', l: 'Autre', sym: 'Waypoint' }
 };
 let upoiEdit = null;                              // { id } en modification, ou { pt } en création
@@ -2454,7 +2454,6 @@ $('#useProfile').onchange = e => { state.set.useProfile = e.target.checked; stor
 $('#effort').onchange = e => { state.set.effort = e.target.value; store.set('vento.settings', state.set); reanalyze(); };
 addEventListener('storage', e => { if (e.key === 'vento.rider') reanalyze(); });
 $('#radius').onchange = e => { state.set.radius = +e.target.value; store.set('vento.settings', state.set); loadPOI(); };
-$('#plugFree').onchange = e => { state.set.plugFree = e.target.checked; store.set('vento.settings', state.set); rebuildPOI(); drawProfile(); };
 document.querySelectorAll('#ropts [data-ro]').forEach(cb => {
   cb.checked = !!ropts()[cb.dataset.ro];
   cb.onchange = () => { state.set.ropts = { ...ropts(), [cb.dataset.ro]: cb.checked }; store.set('vento.settings', state.set); roptsTag(); scheduleRecompute(50); };
@@ -2504,7 +2503,7 @@ $('#btnGeo').onclick = () => {
    ===================================================================== */
 $('#routing').value = state.set.routing; $('#power').value = state.set.power; $('#mass').value = state.set.mass;
 $('#effort').innerHTML = Object.entries(Rider.EFFORTS).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('');
-$('#bike').value = state.set.bike; $('#radius').value = String(state.set.radius); $('#poiGpx').checked = !!state.set.poiGpx; $('#plugFree').checked = !!state.set.plugFree;
+$('#bike').value = state.set.bike; $('#radius').value = String(state.set.radius); $('#poiGpx').checked = !!state.set.poiGpx;
 renderSaved();
 const cards = [...document.querySelectorAll('#panel .card')];
 cards.forEach((c, i) => { c.classList.add(['c1', 'c5', 'c2', 'c6', 'c4', 'c7', 'c7', 'c3', 'c3', 'c1', 'c6'][i] || 'c1'); c.dataset.tab = ['trajet', 'taf', 'parcours', 'vent', 'vent', 'moi', 'moi', 'poi', 'poi', 'moi', 'moi'][i] || 'moi'; });
